@@ -1,5 +1,7 @@
 # Microservices Docker Project
 
+![CI](https://github.com/arunprakasam1994/Microservices-Docker-Project/actions/workflows/ci.yml/badge.svg)
+
 Containerizing & Orchestrating Microservices with Docker Compose — a beginner-level DevOps project demonstrating a 3-service microservices architecture running as independent, communicating containers.
 
 ## Architecture
@@ -133,12 +135,33 @@ docker-compose up --scale backend=3
 
 > Note: since the frontend currently calls the backend on a fixed port, true load-balanced traffic distribution across scaled instances would require a reverse proxy (e.g. Nginx) in front of the backend. This is listed below as a planned enhancement.
 
+## CI/CD Pipeline
+
+This project uses GitHub Actions (`.github/workflows/ci.yml`) with two jobs:
+
+**1. `build-and-test`** — runs on every push and pull request to `main`:
+- Builds the backend and frontend Docker images
+- Generates a CI-only `.env` file at runtime (never committed to the repo)
+- Spins up the full stack with `docker compose up -d --build`
+- Polls the backend `/health` endpoint until it responds, catching integration issues automatically
+- Tears the stack down afterward regardless of outcome
+
+**2. `push-images`** — runs only on successful pushes to `main`:
+- Logs in to Docker Hub using repository secrets (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` — a Docker Hub access token, not the account password)
+- Builds and pushes both images tagged as `latest` and with the commit SHA, enabling rollback to any previous build
+
+### Setup
+
+To use this pipeline in your own fork:
+1. Create a Docker Hub access token (Docker Hub → Account Settings → Security → New Access Token)
+2. Add it to your GitHub repo under **Settings → Secrets and variables → Actions** as `DOCKERHUB_TOKEN`, and your Docker Hub username as `DOCKERHUB_USERNAME`
+
 ## Planned Enhancements
 
 - [ ] Add Nginx as a reverse proxy / load balancer in front of the backend for real scaling behavior
 - [ ] Add Redis for caching
 - [ ] Add Adminer for visual database inspection
-- [ ] Add GitHub Actions CI/CD to automate build and deployment
+- [x] Add GitHub Actions CI/CD to automate build and deployment
 
 ## Troubleshooting
 

@@ -1,0 +1,74 @@
+name: CI - Build and Test Microservices
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build backend image
+        run: docker build -t microservices-backend:${{ github.sha }} ./backend
+
+      - name: Build frontend image
+        run: docker build -t microservices-frontend:${{ github.sha }} ./frontend
+
+      - name: Start full stack with Docker Compose
+        run: docker compose up -d --build
+
+      - name: Wait for backend to be healthy
+        run: |
+          for i in {1..10}; do
+            if curl -sf http://localhost:5000/health; then
+              echo "Backend is healthy"
+              exit 0
+            fi
+            echo "Waiting for backend..."
+            sleep 3
+          done
+          echo "Backend never became healthy"
+          exit 1
+
+      - name: Tear down
+        if: always()
+        run: docker compose down
+
+  push-images:
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/microservices-backend:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/microservices-backend:${{ github.sha }}
+
+      - name: Build and push frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/microservices-frontend:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/microservices-frontend:${{ github.sha }}

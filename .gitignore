@@ -1,0 +1,19 @@
+# Environment variables (contains secrets/config - never commit)
+.env
+
+# Node dependencies
+node_modules/
+
+# npm logs
+npm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor folders
+.vscode/
+.idea/
+
+# Docker
+*.pid

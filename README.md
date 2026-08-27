@@ -1,0 +1,160 @@
+# Microservices Docker Project
+
+Containerizing & Orchestrating Microservices with Docker Compose — a beginner-level DevOps project demonstrating a 3-service microservices architecture running as independent, communicating containers.
+
+## Architecture
+
+```
+Frontend (Nginx + HTML/CSS/JS)
+        │
+        ▼
+Backend API (Node.js + Express)
+        │
+        ▼
+Database (MongoDB)
+```
+
+Each service runs in its own container and communicates over a Docker-managed internal network using service names as hostnames (e.g. the backend reaches the database at `database:27017`).
+
+> **Note on ports:** the database's *host-side* port is mapped to `27018` (not the default `27017`) to avoid conflicts with any MongoDB instance already running on the host machine. This only affects access from outside Docker — internally, the backend always reaches Mongo at `database:27017`, since that's the container's own port and never changes.
+
+## Tech Stack
+
+| Layer      | Technology        |
+|------------|--------------------|
+| Frontend   | HTML / CSS / JS, served via Nginx |
+| Backend    | Node.js + Express  |
+| Database   | MongoDB            |
+| Orchestration | Docker Compose  |
+
+## Folder Structure
+
+```
+Microservices-Docker-Project/
+├── frontend/
+│   ├── Dockerfile
+│   ├── index.html
+│   ├── style.css
+│   └── script.js
+├── backend/
+│   ├── Dockerfile
+│   ├── server.js
+│   ├── package.json
+│   └── routes/
+│       └── items.js
+├── docker-compose.yml
+├── .env
+└── README.md
+```
+
+## docker-compose.yml (working configuration)
+
+```yaml
+services:
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+  backend:
+    build: ./backend
+    ports:
+      - "5000:5000"
+    env_file:
+      - .env
+    depends_on:
+      - database
+
+  database:
+    image: mongo:6
+    ports:
+      - "27018:27017"
+    volumes:
+      - mongo-data:/data/db
+
+volumes:
+  mongo-data:
+```
+
+> The top-level `version:` key is intentionally omitted — modern Docker Compose treats it as obsolete and ignores it.
+
+## Environment Variables
+
+Defined in `.env` and loaded into the backend container:
+
+| Variable    | Description                          | Example                                      |
+|-------------|---------------------------------------|-----------------------------------------------|
+| `MONGO_URI` | MongoDB connection string             | `mongodb://database:27017/microservicesdb`    |
+| `PORT`      | Port the backend Express server runs on | `5000`                                      |
+
+> Secrets and configuration are kept out of source code and injected at runtime via `.env`.
+
+## How to Run
+
+1. Clone/download this project.
+2. From the project root, build and start all services in the background:
+   ```bash
+   docker-compose up -d --build
+   ```
+   Running detached (`-d`) keeps the containers running even if you close the terminal.
+3. Confirm all three services are running:
+   ```bash
+   docker-compose ps
+   ```
+   All of `frontend`, `backend`, and `database` should show status `Up`.
+4. Once running:
+   - Frontend: [http://localhost:8080](http://localhost:8080)
+   - Backend health check: [http://localhost:5000/health](http://localhost:5000/health)
+5. Add an item from the frontend UI, then confirm it's saved by refreshing the page.
+6. Test persistence — restart the containers and confirm data survives:
+   ```bash
+   docker-compose restart
+   ```
+
+## Data Persistence
+
+MongoDB data is stored in a named Docker volume (`mongo-data`), so data is not lost when containers are stopped, removed, or rebuilt.
+
+## Service Communication
+
+- The **frontend** calls the backend API directly at `http://localhost:5000/api/items`.
+- The **backend** connects to MongoDB using the Docker Compose service name: `database:27017`.
+- Docker Compose's internal DNS resolves service names automatically — no manual IP configuration needed.
+
+## Scaling
+
+The backend service can be scaled to multiple instances:
+
+```bash
+docker-compose up --scale backend=3
+```
+
+> Note: since the frontend currently calls the backend on a fixed port, true load-balanced traffic distribution across scaled instances would require a reverse proxy (e.g. Nginx) in front of the backend. This is listed below as a planned enhancement.
+
+## Planned Enhancements
+
+- [ ] Add Nginx as a reverse proxy / load balancer in front of the backend for real scaling behavior
+- [ ] Add Redis for caching
+- [ ] Add Adminer for visual database inspection
+- [ ] Add GitHub Actions CI/CD to automate build and deployment
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `Bind for 0.0.0.0:27017 failed: port is already allocated` | Another Mongo instance (local service or another project's container) is already using 27017 on the host | Remap the database's host port in `docker-compose.yml` (e.g. `"27018:27017"`) — the internal connection string (`database:27017`) doesn't need to change |
+| `getaddrinfo ENOTFOUND database` in backend logs | Backend and database aren't on the same Compose network, usually from a stale container state after a config change | Run `docker-compose down` then `docker-compose up --build` so all services are recreated together |
+| Containers show `Exited` shortly after starting | The terminal running `docker-compose up --build` was closed or interrupted, which stops all containers | Use `docker-compose up -d --build` to run detached, independent of the terminal session |
+| `curl: Failed to connect ... Connection refused` | The container isn't running (see above) | Check `docker-compose ps` first — if a service isn't `Up`, check `docker-compose logs <service>` for the real error |
+| `mapping key "ports" already defined` | Leftover duplicate key in `docker-compose.yml` after manual edits | Rewrite the affected service block cleanly, or copy the known-working config above |
+
+## Learning Outcomes Demonstrated
+
+- Microservices architecture design
+- Docker containerization of independent services
+- Docker Compose multi-container orchestration
+- Docker networking (internal DNS between services)
+- Persistent storage with Docker volumes
+- Secure environment variable management

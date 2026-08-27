@@ -10,7 +10,10 @@ Containerizing & Orchestrating Microservices with Docker Compose — a beginner-
 Frontend (Nginx + HTML/CSS/JS)
         │
         ▼
-Backend API (Node.js + Express)
+Nginx Reverse Proxy (load balancer)
+        │
+        ▼
+Backend API (Node.js + Express) ×N replicas
         │
         ▼
 Database (MongoDB)
@@ -25,6 +28,7 @@ Each service runs in its own container and communicates over a Docker-managed in
 | Layer      | Technology        |
 |------------|--------------------|
 | Frontend   | HTML / CSS / JS, served via Nginx |
+| Reverse Proxy / Load Balancer | Nginx |
 | Backend    | Node.js + Express  |
 | Database   | MongoDB            |
 | Orchestration | Docker Compose  |
@@ -44,8 +48,14 @@ Microservices-Docker-Project/
 │   ├── package.json
 │   └── routes/
 │       └── items.js
+├── nginx-proxy/
+│   └── nginx.conf
 ├── docker-compose.yml
 ├── .env
+├── .gitignore
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 └── README.md
 ```
 
@@ -58,12 +68,19 @@ services:
     ports:
       - "8080:80"
     depends_on:
+      - nginx-proxy
+
+  nginx-proxy:
+    image: nginx:alpine
+    volumes:
+      - ./nginx-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "5000:80"
+    depends_on:
       - backend
 
   backend:
     build: ./backend
-    ports:
-      - "5000:5000"
     env_file:
       - .env
     depends_on:
@@ -81,6 +98,8 @@ volumes:
 ```
 
 > The top-level `version:` key is intentionally omitted — modern Docker Compose treats it as obsolete and ignores it.
+>
+> Note that `backend` no longer publishes a host port directly — only `nginx-proxy` does, on `5000`. This is required for scaling: if each backend replica tried to bind the same host port, only one could start.
 
 ## Environment Variables
 
@@ -121,19 +140,32 @@ MongoDB data is stored in a named Docker volume (`mongo-data`), so data is not l
 
 ## Service Communication
 
-- The **frontend** calls the backend API directly at `http://localhost:5000/api/items`.
+- The **frontend** calls the backend API at `http://localhost:5000/api/items` — this now hits the **Nginx reverse proxy**, not the backend directly.
+- **Nginx** forwards requests to whichever `backend` container is currently available, using Docker's internal DNS resolver (`127.0.0.11`) so it always sees the current set of running replicas rather than caching a single IP at startup.
 - The **backend** connects to MongoDB using the Docker Compose service name: `database:27017`.
 - Docker Compose's internal DNS resolves service names automatically — no manual IP configuration needed.
 
 ## Scaling
 
-The backend service can be scaled to multiple instances:
+The backend service can be scaled to multiple instances, and traffic is now genuinely load-balanced across them via the Nginx reverse proxy:
 
 ```bash
-docker-compose up --scale backend=3
+docker-compose up -d --build --scale backend=3
 ```
 
-> Note: since the frontend currently calls the backend on a fixed port, true load-balanced traffic distribution across scaled instances would require a reverse proxy (e.g. Nginx) in front of the backend. This is listed below as a planned enhancement.
+To verify load balancing is actually distributing requests (not just hitting one instance repeatedly), the backend's `/health` route returns its container hostname:
+
+```javascript
+app.get('/health', (req, res) => res.json({ status: 'backend healthy', host: require('os').hostname() }));
+```
+
+Call it a few times in a row:
+
+```bash
+curl http://localhost:5000/health
+```
+
+You should see different `host` values across calls, confirming Nginx is round-robining across the replicas.
 
 ## CI/CD Pipeline
 
@@ -158,7 +190,7 @@ To use this pipeline in your own fork:
 
 ## Planned Enhancements
 
-- [ ] Add Nginx as a reverse proxy / load balancer in front of the backend for real scaling behavior
+- [x] Add Nginx as a reverse proxy / load balancer in front of the backend for real scaling behavior
 - [ ] Add Redis for caching
 - [ ] Add Adminer for visual database inspection
 - [x] Add GitHub Actions CI/CD to automate build and deployment
@@ -172,6 +204,9 @@ To use this pipeline in your own fork:
 | Containers show `Exited` shortly after starting | The terminal running `docker-compose up --build` was closed or interrupted, which stops all containers | Use `docker-compose up -d --build` to run detached, independent of the terminal session |
 | `curl: Failed to connect ... Connection refused` | The container isn't running (see above) | Check `docker-compose ps` first — if a service isn't `Up`, check `docker-compose logs <service>` for the real error |
 | `mapping key "ports" already defined` | Leftover duplicate key in `docker-compose.yml` after manual edits | Rewrite the affected service block cleanly, or copy the known-working config above |
+| `authentication required - incorrect username or password` when pulling a public image (e.g. `nginx:alpine`) | Stale/bad cached Docker login credentials, unrelated to the image itself | Run `docker logout` then retry the pull/build |
+| `502 Bad Gateway` from Nginx | No backend container is reachable — either it crashed, or Nginx cached a stale IP for the `backend` service | Check `docker-compose ps` and `docker-compose logs backend` first; if backend is healthy but 502 persists, add `resolver 127.0.0.11 valid=10s;` to `nginx.conf` so Nginx re-resolves Docker's internal DNS instead of caching one IP at startup |
+| Load-balanced requests always return the same backend hostname | Nginx's default `upstream` block resolves the backend hostname once at config load and never refreshes it | Use `resolver 127.0.0.11 valid=10s;` plus a `set $backend_upstream http://backend:5000; proxy_pass $backend_upstream;` pattern instead of a static `upstream {}` block, forcing per-request DNS resolution |
 
 ## Learning Outcomes Demonstrated
 

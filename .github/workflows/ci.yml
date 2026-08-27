@@ -14,6 +14,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Create .env for CI
+        run: |
+          echo "MONGO_URI=mongodb://database:27017/microservicesdb" >> .env
+          echo "PORT=5000" >> .env
+
       - name: Build backend image
         run: docker build -t microservices-backend:${{ github.sha }} ./backend
 
